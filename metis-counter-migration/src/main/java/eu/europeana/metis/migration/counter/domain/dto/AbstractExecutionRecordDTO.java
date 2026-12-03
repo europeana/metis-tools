@@ -2,7 +2,7 @@ package eu.europeana.metis.migration.counter.domain.dto;
 
 import eu.europeana.metis.core.dataset.Dataset;
 import eu.europeana.metis.migration.counter.config.BatchStatus;
-import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionEngineTaskProgress;
+import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionExecutionProgress;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
 import lombok.Getter;
@@ -41,5 +41,5 @@ public abstract sealed class AbstractExecutionRecordDTO permits SuccessExecution
 
   private Dataset dataset;
 
-  private List<WorkflowExecutionEngineTaskProgress> differences;
+  private List<WorkflowExecutionExecutionProgress> differences;
 }

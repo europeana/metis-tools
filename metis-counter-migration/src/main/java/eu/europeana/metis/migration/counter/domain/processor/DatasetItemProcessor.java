@@ -10,8 +10,7 @@ import eu.europeana.metis.migration.counter.domain.dto.JobMetadataDTO;
 import eu.europeana.metis.migration.counter.domain.dto.SuccessExecutionRecordDTO;
 import eu.europeana.metis.migration.counter.domain.service.MigrationService;
 import eu.europeana.metis.migration.counter.domain.service.MigrationService.MigrationCounterResult;
-import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionEngineTaskProgress;
-import java.util.ArrayList;
+import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionExecutionProgress;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -47,12 +46,12 @@ public class DatasetItemProcessor extends AbstractExecutionRecordMetisItemProces
       Dataset dataset = originSuccessExecutionRecordDTO.getDataset();
 
       if (Mode.valueOf(mode).equals(Mode.PRE_PROCESS) || Mode.valueOf(mode).equals(Mode.DEFAULT)) {
-        List<WorkflowExecutionEngineTaskProgress> differences  = migrationService.preview(dataset.getDatasetId());
+        List<WorkflowExecutionExecutionProgress> differences = migrationService.preview(dataset.getDatasetId());
         if (Mode.valueOf(mode).equals(Mode.DEFAULT) && !differences.isEmpty()) {
           List<MigrationCounterResult> migrationCounterResults = migrationService.process(differences);
           log.info("Migration results\r\nsuccess:{}\tfailed:{}",
               migrationCounterResults.stream().filter(MigrationCounterResult::success).count(),
-              migrationCounterResults.stream().filter( item-> !item.success()).count());
+              migrationCounterResults.stream().filter(item -> !item.success()).count());
         }
       }
 
@@ -61,7 +60,7 @@ public class DatasetItemProcessor extends AbstractExecutionRecordMetisItemProces
           jobMetadataDTO.getTargetExecutionId(),
           jobMetadataDTO.getTargetExecutionName(),
           builder -> builder
-                  .recordData(originSuccessExecutionRecordDTO.getRecordData())
+              .recordData(originSuccessExecutionRecordDTO.getRecordData())
               .batchStatus(BatchStatus.PREVIEWED)
               .dataset(originSuccessExecutionRecordDTO.getDataset())
       );

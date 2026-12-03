@@ -2,7 +2,7 @@ package eu.europeana.metis.migration.counter.domain.entity;
 
 import eu.europeana.metis.core.dataset.Dataset;
 import eu.europeana.metis.migration.counter.config.BatchStatus;
-import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionEngineTaskProgress;
+import eu.europeana.metis.migration.counter.domain.service.MigrationService.WorkflowExecutionExecutionProgress;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.Getter;
@@ -20,7 +20,7 @@ public class ExecutionRecord {
   private String datasetId;
   private Dataset dataset;
   private String recordData;
-  private List<WorkflowExecutionEngineTaskProgress> differences = new ArrayList<>();
+  private List<WorkflowExecutionExecutionProgress> differences = new ArrayList<>();
   private List<ExecutionRecordWarning> executionRecordWarning = new ArrayList<>();
 }
 

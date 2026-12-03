@@ -22,7 +22,6 @@ import java.util.Objects;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
-import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -60,9 +59,9 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
    * @param datasetId the dataset id
    * @return the list
    */
-  public List<WorkflowExecutionEngineTaskProgress> preview(String datasetId) throws IOException {
+  public List<WorkflowExecutionExecutionProgress> preview(String datasetId) throws IOException {
     log.info("Starting migration process...{}", datasetId);
-    List<WorkflowExecutionEngineTaskProgress> results = new ArrayList<>();
+    List<WorkflowExecutionExecutionProgress> results = new ArrayList<>();
     final ResultList<WorkflowExecution> allExecutions = metisCoreMongoDao.getWorkflowExecutionDao()
                                                                          .getAllWorkflowExecutions(Set.of(datasetId), null,
                                                                              DaoFieldNames.STARTED_DATE, false, 0,
@@ -70,8 +69,9 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
     allExecutions.results()
                  .stream()
                  .filter(workflowExecution ->
-                     !workflowExecution.getWorkflowStatus().equals(WorkflowStatus.INQUEUE)
-                         && !workflowExecution.getWorkflowStatus().equals(WorkflowStatus.RUNNING))
+                     workflowExecution.getWorkflowStatus().equals(WorkflowStatus.FINISHED)
+                         || workflowExecution.getWorkflowStatus().equals(WorkflowStatus.FAILED)
+                         || workflowExecution.getWorkflowStatus().equals(WorkflowStatus.CANCELLED))
                  .forEach(workflowExecution -> {
                    workflowExecution.getMetisPlugins()
                                     .forEach(metisPlugin -> {
@@ -89,22 +89,26 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
                                                 taskId,
                                                 (((AbstractExecutablePlugin<?>) metisPlugin).getPluginMetadata()).getExecutablePluginType());
                                             // update cases
-                                            updateCaseNo1(engineTaskProgress, executionProgress);
-                                            updateCaseNo2(executionProgress, engineTaskProgress);
+                                            ExecutionProgress updateExecutionProgress = updateCaseNo1(engineTaskProgress,
+                                                executionProgress, metisPlugin);
+                                            if (updateExecutionProgress != null) {
+                                              log.warn("® updateCaseNo1 {}", metisPlugin.getId());
+                                              results.add(new WorkflowExecutionExecutionProgress(workflowExecution, metisPlugin,
+                                                  updateExecutionProgress));
+                                            }
+                                            /*updateCaseNo2(executionProgress, engineTaskProgress);
                                             updateCaseNo3(executionProgress, engineTaskProgress);
                                             updateCaseNo4(executionProgress, engineTaskProgress);
                                             updateCaseNo5(metisPlugin, executionProgress, engineTaskProgress);
                                             updateCaseNo6(metisPlugin, engineTaskProgress, executionProgress);
-                                            updateCaseNo7(engineTaskProgress, executionProgress);
-                                            if ((!isProgressEqual(executionProgress, engineTaskProgress)
+                                            updateCaseNo7(engineTaskProgress, executionProgress);*/
+                                            if (!isProgressEqual(executionProgress, engineTaskProgress)/*
                                                 && !hasExclusionDifference(executionProgress, engineTaskProgress))
-                                                || hasWrongFinishCounters(metisPlugin, engineTaskProgress, executionProgress)) {
+                                                || hasWrongFinishCounters(metisPlugin, engineTaskProgress, executionProgress)*/) {
                                               log.info("Metis & eCloud different");
-                                              logExecutionProgressWithHeader(executionProgress, metisPlugin);
-                                              logEngineTaskProgress(engineTaskProgress, metisPlugin);
-                                              results.add(
-                                                  new WorkflowExecutionEngineTaskProgress(workflowExecution, metisPlugin,
-                                                      engineTaskProgress));
+                                              logExecutionProgressWithHeader(executionProgress, metisPlugin, "#");
+                                              logEngineTaskProgress(engineTaskProgress, metisPlugin, "#");
+
                                             }
                                           }
                                         } catch (ExternalTaskException e) {
@@ -119,22 +123,22 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
 
   private static void updateCaseNo7(EngineTaskProgress engineTaskProgress, ExecutionProgress executionProgress) {
     // if is a valid ecloud record we adopt it on metis fully
-    if (isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords())
-    && isValidProcessedRecords(engineTaskProgress.getProcessedRecords(),
-        engineTaskProgress.getSuccessRecords(),
-        engineTaskProgress.getFailRecords(),
-        engineTaskProgress.getUnchangedRecords(),
-        engineTaskProgress.getDuplicateRecords())
-    && isValidSuccessRecords(engineTaskProgress.getSuccessRecords())
-    && isValidFailedRecords(engineTaskProgress.getFailRecords())
-    && isValidDuplicateRecords(engineTaskProgress.getDuplicateRecords())
-    && isValidExpectedRecords(engineTaskProgress.getProcessedDepublishRecords(), engineTaskProgress.getExpectedDepublishRecords())
-    && isValidProcessedDepublishRecords(engineTaskProgress.getProcessedDepublishRecords(), 
-        engineTaskProgress.getSuccessDepublishRecords(), 
-        engineTaskProgress.getFailDepublishRecords())    
-    ) {
-      copyRecordFromEcloudToMetis(engineTaskProgress, executionProgress);
-    }
+    //    if (isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords())
+    //    && isValidProcessedRecords(engineTaskProgress.getProcessedRecords(),
+    //        engineTaskProgress.getSuccessRecords(),
+    //        engineTaskProgress.getFailRecords(),
+    //        engineTaskProgress.getUnchangedRecords(),
+    //        engineTaskProgress.getDuplicateRecords())
+    //    && isValidSuccessRecords(engineTaskProgress.getSuccessRecords())
+    //    && isValidFailedRecords(engineTaskProgress.getFailRecords())
+    //    && isValidDuplicateRecords(engineTaskProgress.getDuplicateRecords())
+    //    && isValidExpectedRecords(engineTaskProgress.getProcessedDepublishRecords(), engineTaskProgress.getExpectedDepublishRecords())
+    //    && isValidProcessedDepublishRecords(engineTaskProgress.getProcessedDepublishRecords(),
+    //        engineTaskProgress.getSuccessDepublishRecords(),
+    //        engineTaskProgress.getFailDepublishRecords())
+    //    ) {
+    //      copyRecordFromEcloudToMetis(engineTaskProgress, executionProgress);
+    //    }
   }
 
   private static void copyRecordFromEcloudToMetis(EngineTaskProgress engineTaskProgress, ExecutionProgress executionProgress) {
@@ -183,7 +187,8 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
     // if they are correct we overwrite it.
     if (PluginStatus.CANCELLED.equals(metisPlugin.getPluginStatus()) ||
         PluginStatus.FAILED.equals(metisPlugin.getPluginStatus())) {
-      if (isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords())
+      if (isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords(),
+          metisPlugin.getPluginStatus())
           && isValidProcessedRecords(engineTaskProgress.getProcessedRecords(),
           engineTaskProgress.getSuccessRecords(),
           engineTaskProgress.getFailRecords(),
@@ -283,20 +288,35 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
     executionProgress.setFailDepublishRecords(engineTaskProgress.getFailDepublishRecords());
   }
 
-  private static void updateCaseNo1(EngineTaskProgress engineTaskProgress, ExecutionProgress executionProgress) {
+  private static ExecutionProgress updateCaseNo1(EngineTaskProgress engineTaskProgress, ExecutionProgress executionProgress,
+      AbstractMetisPlugin<?> plugin) {
     // case 1.
     // update engineTaskProgress Warning and Duplicate to zero
-    if (engineTaskProgress.getDuplicateRecords() == -1) {
-      engineTaskProgress.setDuplicateRecords(0);
+    if (engineTaskProgress.getDuplicateRecords() == -1 && engineTaskProgress.getWarningRecords() == -1
+        && executionProgress.getSuccessRecords() == 0
+        && executionProgress.getFailRecords() == 0
+        && executionProgress.getWarningRecords() == 0
+        && executionProgress.getDuplicateRecords() == 0
+        && executionProgress.getUnchangedRecords() == 0
+        && executionProgress.getExpectedDepublishRecords() == 0
+        && executionProgress.getSuccessDepublishRecords() == 0
+        && executionProgress.getFailDepublishRecords() == 0
+        && executionProgress.getProcessedDepublishRecords() == 0) {
+      //log the case before to see only the case
+      logExecutionProgressWithHeader(executionProgress, plugin, "ß");
+      logEngineTaskProgress(engineTaskProgress, plugin, "ß");
+      // update executionProgress Success with ecloud engineTaskProgress Success
+      executionProgress.setSuccessRecords(engineTaskProgress.getSuccessRecords());
+      // log after the fixed case here
+      logExecutionProgressWithHeader(executionProgress, plugin, "€");
+      logEngineTaskProgress(engineTaskProgress, plugin, "€");
+      return executionProgress;
     }
-    if (engineTaskProgress.getWarningRecords() == -1) {
-      engineTaskProgress.setWarningRecords(0);
-    }
-    // update executionProgress Success with ecloud engineTaskProgress Success
-    executionProgress.setSuccessRecords(engineTaskProgress.getSuccessRecords());
+    return null;
   }
 
-  private static String logEngineTaskProgress(EngineTaskProgress engineTaskProgress, AbstractMetisPlugin<?> plugin) {
+  private static String logEngineTaskProgress(EngineTaskProgress engineTaskProgress, AbstractMetisPlugin<?> plugin,
+      String logType) {
     String lineFeed = String.format("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|",
         String.format("%25s", "eCloud"),
         String.format("%25d", engineTaskProgress.getExpectedRecords()),
@@ -313,16 +333,20 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
         plugin.getId(),
         plugin.getPluginStatus().name(),
         validInvalidSign(
-            isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords())),
+            isValidExpectedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getExpectedRecords(),
+                plugin.getPluginStatus())),
         validInvalidSign(isValidProcessedRecords(engineTaskProgress.getProcessedRecords(),
             engineTaskProgress.getSuccessRecords(), engineTaskProgress.getFailRecords(),
-            engineTaskProgress.getUnchangedRecords(), engineTaskProgress.getDuplicateRecords())
+            engineTaskProgress.getUnchangedRecords(),
+            engineTaskProgress.getDuplicateRecords() == -1 ? 0 : engineTaskProgress.getDuplicateRecords())
             && isValidProcessedRecordsVsExpectedRecords(engineTaskProgress.getProcessedRecords(),
-            engineTaskProgress.getExpectedRecords())),
+            engineTaskProgress.getExpectedRecords(), plugin.getPluginStatus())),
         validInvalidSign(isValidSuccessRecords(engineTaskProgress.getSuccessRecords())),
         validInvalidSign(isValidFailedRecords(engineTaskProgress.getFailRecords())),
-        validInvalidSign(isValidWarningRecords(engineTaskProgress.getWarningRecords())),
-        validInvalidSign(isValidDuplicateRecords(engineTaskProgress.getDuplicateRecords())),
+        validInvalidSign(
+            isValidWarningRecords(engineTaskProgress.getWarningRecords() == -1 ? 0 : engineTaskProgress.getWarningRecords())),
+        validInvalidSign(isValidDuplicateRecords(
+            engineTaskProgress.getDuplicateRecords() == -1 ? 0 : engineTaskProgress.getDuplicateRecords())),
         validInvalidSign(isValidUnchangedRecords(engineTaskProgress.getUnchangedRecords())),
         validInvalidSign(isValidExpectedDepublishRecords(engineTaskProgress.getExpectedDepublishRecords())),
         validInvalidSign(isValidSuccessDepublishRecords(engineTaskProgress.getSuccessDepublishRecords())),
@@ -331,16 +355,17 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
             isValidProcessedDepublishRecords(engineTaskProgress.getProcessedDepublishRecords(),
                 engineTaskProgress.getSuccessDepublishRecords(), engineTaskProgress.getFailDepublishRecords())
                 && isValidProcessedRecordsVsExpectedRecords(engineTaskProgress.getProcessedDepublishRecords(),
-                engineTaskProgress.getExpectedDepublishRecords())));
-    log.info("#{}", lineFeed);
+                engineTaskProgress.getExpectedDepublishRecords(), plugin.getPluginStatus())));
+    log.info("{}{}", logType, lineFeed);
     return lineFeed;
   }
 
   private static String validInvalidSign(boolean value) {
-    return value ? "✔ valid" : "❌ invalid";
+    return value ? "✅ valid" : "❌ invalid";
   }
 
-  private static String logExecutionProgressWithHeader(ExecutionProgress executionProgress, AbstractMetisPlugin<?> plugin) {
+  private static String logExecutionProgressWithHeader(ExecutionProgress executionProgress, AbstractMetisPlugin<?> plugin,
+      String logType) {
     log.info("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|",
         String.format("%25s", "System"),
         String.format("%25s", "ExpectedRecords"),
@@ -368,7 +393,7 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
         String.format("%25s", "validFailedDepubRecords"),
         String.format("%25s", "validProcessedDepuRecords"));
 
-    log.info("#{}", ("-".repeat(26) + "|").repeat(25));
+    log.info("{}{}", logType, ("-".repeat(26) + "|").repeat(25));
     String lineFeed = String.format("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|",
         String.format("%25s", "Metis"),
         String.format("%25d", executionProgress.getExpectedRecords()),
@@ -384,12 +409,13 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
         String.format("%25d", executionProgress.getProcessedDepublishRecords()),
         plugin.getId(),
         plugin.getPluginStatus().name(),
-        validInvalidSign(isValidExpectedRecords(executionProgress.getProcessedRecords(), executionProgress.getExpectedRecords())),
+        validInvalidSign(isValidExpectedRecords(executionProgress.getProcessedRecords(), executionProgress.getExpectedRecords(),
+            plugin.getPluginStatus())),
         validInvalidSign(isValidProcessedRecords(executionProgress.getProcessedRecords(),
             executionProgress.getSuccessRecords(), executionProgress.getFailRecords(),
             executionProgress.getUnchangedRecords(), executionProgress.getDuplicateRecords())
             && isValidProcessedRecordsVsExpectedRecords(executionProgress.getProcessedRecords(),
-            executionProgress.getExpectedRecords())),
+            executionProgress.getExpectedRecords(), plugin.getPluginStatus())),
         validInvalidSign(isValidSuccessRecords(executionProgress.getSuccessRecords())),
         validInvalidSign(isValidFailedRecords(executionProgress.getFailRecords())),
         validInvalidSign(isValidWarningRecords(executionProgress.getWarningRecords())),
@@ -402,8 +428,8 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
             isValidProcessedDepublishRecords(executionProgress.getProcessedDepublishRecords(),
                 executionProgress.getSuccessDepublishRecords(), executionProgress.getFailDepublishRecords())
                 && isValidProcessedRecordsVsExpectedRecords(executionProgress.getProcessedDepublishRecords(),
-                executionProgress.getExpectedDepublishRecords())));
-    log.info("#{}", lineFeed);
+                executionProgress.getExpectedDepublishRecords(), plugin.getPluginStatus())));
+    log.info("{}{}", logType, lineFeed);
     return lineFeed;
   }
 
@@ -422,10 +448,10 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
   }
 
   /**
-   * The type Workflow execution engine task progress.
+   * The type Workflow execution execution progress.
    */
-  public record WorkflowExecutionEngineTaskProgress(WorkflowExecution workflowExecution, AbstractMetisPlugin<?> metisPlugin,
-                                                    EngineTaskProgress engineTaskProgress) {
+  public record WorkflowExecutionExecutionProgress(WorkflowExecution workflowExecution, AbstractMetisPlugin<?> metisPlugin,
+                                                   ExecutionProgress executionProgress) {
 
   }
 
@@ -436,26 +462,26 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
 
   }
 
+
   /**
    * Process list.
    *
    * @param workflowExecutionEngineTaskProgressList the workflow execution engine task progress list
    * @return the list
    */
-  public List<MigrationCounterResult> process(List<WorkflowExecutionEngineTaskProgress> workflowExecutionEngineTaskProgressList) {
+  public List<MigrationCounterResult> process(List<WorkflowExecutionExecutionProgress> workflowExecutionEngineTaskProgressList) {
     List<MigrationCounterResult> migrationCounterResults = new ArrayList<>();
     workflowExecutionEngineTaskProgressList.forEach(item -> {
       for (AbstractMetisPlugin<?> metisPlugin : item.workflowExecution.getMetisPlugins()) {
         if (metisPlugin instanceof AbstractExecutablePlugin<?>
             && Objects.equals(metisPlugin.getId(), item.metisPlugin.getId())) {
-          log.info("Checking metisPlugin {}.", metisPlugin.getClass().getSimpleName());
+          log.info("Checking metisPlugin {} for update.", metisPlugin.getClass().getSimpleName());
           ExecutionProgress executionProgressTemp = ((AbstractExecutablePlugin<?>) metisPlugin).getExecutionProgress();
           ExecutionProgress executionProgress = new ExecutionProgress(executionProgressTemp);
-          if (!isProgressEqual(executionProgress, item.engineTaskProgress)) {
+          if (!executionProgress.equals(item.executionProgress)) {
             log.info("Updating metisPlugin & eCloud different {}", metisPlugin.getClass().getSimpleName());
-            ExecutionProgress updatedExecutionProgress = createUpdatedExecutionProgress(item);
-            ((AbstractExecutablePlugin<?>) metisPlugin).setExecutionProgress(updatedExecutionProgress);
-            logExecutionProgressWithHeader(updatedExecutionProgress, metisPlugin);
+            ((AbstractExecutablePlugin<?>) metisPlugin).setExecutionProgress(item.executionProgress);
+            logExecutionProgressWithHeader(item.executionProgress, metisPlugin, "æ");
           }
         }
       }
@@ -472,61 +498,18 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
     return migrationCounterResults;
   }
 
-  private static @NonNull ExecutionProgress createUpdatedExecutionProgress(WorkflowExecutionEngineTaskProgress item) {
-    ExecutionProgress updatedExecutionProgress = new ExecutionProgress();
-
-    if (isValidExpectedRecords(item.engineTaskProgress.getProcessedRecords(), item.engineTaskProgress.getExpectedRecords())) {
-      updatedExecutionProgress.setExpectedRecords(item.engineTaskProgress.getExpectedRecords());
-    }
-
-    if (isValidProcessedRecords(item.engineTaskProgress.getProcessedRecords(),
-        item.engineTaskProgress.getSuccessRecords(),
-        item.engineTaskProgress.getFailRecords(),
-        item.engineTaskProgress.getUnchangedRecords(),
-        item.engineTaskProgress.getDuplicateRecords())
-        && isValidProcessedRecordsVsExpectedRecords(item.engineTaskProgress.getProcessedRecords(),
-        item.engineTaskProgress.getExpectedRecords())) {
-      updatedExecutionProgress.setProcessedRecords(item.engineTaskProgress.getProcessedRecords());
-    }
-
-    if (isValidFailedRecords(item.engineTaskProgress.getFailRecords())) {
-      updatedExecutionProgress.setFailRecords(item.engineTaskProgress.getFailRecords());
-    }
-
-    updatedExecutionProgress.setSuccessRecords(item.engineTaskProgress.getSuccessRecords());
-
-    if (isValidWarningRecords(item.engineTaskProgress.getWarningRecords())) {
-      updatedExecutionProgress.setWarningRecords(item.engineTaskProgress.getWarningRecords());
-    }
-
-    if (isValidDuplicateRecords(item.engineTaskProgress.getDuplicateRecords())) {
-      updatedExecutionProgress.setDuplicateRecords(item.engineTaskProgress.getDuplicateRecords());
-    }
-
-    if (isValidUnchangedRecords(item.engineTaskProgress.getUnchangedRecords())) {
-      updatedExecutionProgress.setUnchangedRecords(item.engineTaskProgress.getUnchangedRecords());
-    }
-
-    updatedExecutionProgress.setExpectedDepublishRecords(item.engineTaskProgress.getExpectedDepublishRecords());
-    updatedExecutionProgress.setSuccessDepublishRecords(item.engineTaskProgress.getSuccessDepublishRecords());
-    updatedExecutionProgress.setFailDepublishRecords(item.engineTaskProgress.getFailDepublishRecords());
-
-    if (isValidProcessedDepublishRecords(item.engineTaskProgress.getProcessedDepublishRecords(),
-        item.engineTaskProgress.getSuccessDepublishRecords(),
-        item.engineTaskProgress.getFailDepublishRecords())
-        && isValidProcessedRecordsVsExpectedRecords(item.engineTaskProgress.getProcessedDepublishRecords(),
-        item.engineTaskProgress.getExpectedDepublishRecords())) {
-      updatedExecutionProgress.setProcessedDepublishRecords(item.engineTaskProgress.getProcessedDepublishRecords());
-    }
-    return updatedExecutionProgress;
+  private static boolean isValidExpectedRecords(long processedRecords, long expectedRecords, PluginStatus pluginStatus) {
+    return isPositiveValue(expectedRecords) && isValidProcessedRecordsVsExpectedRecords(processedRecords, expectedRecords,
+        pluginStatus);
   }
 
-  private static boolean isValidExpectedRecords(long processedRecords, long expectedRecords) {
-    return isPositiveValue(expectedRecords) && isValidProcessedRecordsVsExpectedRecords(processedRecords, expectedRecords);
-  }
-
-  private static boolean isValidProcessedRecordsVsExpectedRecords(long processedRecords, long expectedRecords) {
-    return processedRecords <= expectedRecords;
+  private static boolean isValidProcessedRecordsVsExpectedRecords(long processedRecords, long expectedRecords,
+      PluginStatus pluginStatus) {
+    if (PluginStatus.FINISHED.equals(pluginStatus)) {
+      return processedRecords == expectedRecords;
+    } else {
+      return processedRecords <= expectedRecords;
+    }
   }
 
   private static boolean isValidSuccessRecords(long value) {
