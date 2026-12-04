@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,14 +67,20 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
                                                                          .getAllWorkflowExecutions(Set.of(datasetId), null,
                                                                              DaoFieldNames.STARTED_DATE, false, 0,
                                                                              null, false);
+    final long total = allExecutions.results().size();
+    AtomicLong processed = new AtomicLong(0);
     allExecutions.results()
-                 .stream()
-                 .filter(workflowExecution ->
-                     workflowExecution.getWorkflowStatus().equals(WorkflowStatus.FINISHED)
-                         || workflowExecution.getWorkflowStatus().equals(WorkflowStatus.FAILED)
-                         || workflowExecution.getWorkflowStatus().equals(WorkflowStatus.CANCELLED))
                  .forEach(workflowExecution -> {
+                   long current = processed.incrementAndGet();
+                   double percentage = (current * 100.0) / total;
+                   log.info("» datasetId:{} progress: {}% {}/{}", datasetId, String.format("%.2f", percentage), current, total);
                    workflowExecution.getMetisPlugins()
+                                    .stream()
+                                    .filter( metisPlugin -> !PluginType.DEPUBLISH.equals(metisPlugin.getPluginType())
+                                        && (PluginStatus.FINISHED.equals(metisPlugin.getPluginStatus())
+                                            || PluginStatus.CANCELLED.equals(metisPlugin.getPluginStatus())
+                                             || PluginStatus.FAILED.equals(metisPlugin.getPluginStatus()))
+                                    )
                                     .forEach(metisPlugin -> {
                                       if (metisPlugin instanceof AbstractExecutablePlugin<?>) {
                                         log.info("Executing metisPlugin {}.", metisPlugin.getClass().getSimpleName());
@@ -96,6 +103,12 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
                                               results.add(new WorkflowExecutionExecutionProgress(workflowExecution, metisPlugin,
                                                   updateExecutionProgress));
                                             }
+                                            /*ExecutionProgress updateExecutionProgress = updateCaseNo4(executionProgress, engineTaskProgress, metisPlugin);
+                                            if (updateExecutionProgress != null) {
+                                              log.warn("® updateCaseNo4 {}", metisPlugin.getId());
+                                              results.add(new WorkflowExecutionExecutionProgress(workflowExecution, metisPlugin,
+                                                  updateExecutionProgress));
+                                            }*/
                                             /*updateCaseNo2(executionProgress, engineTaskProgress);
                                             updateCaseNo3(executionProgress, engineTaskProgress);
                                             updateCaseNo4(executionProgress, engineTaskProgress);
@@ -117,7 +130,7 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
                                       }
                                     });
                  });
-    log.info("Ending migration process...{}", datasetId);
+    log.info("Ending preview process dataset id: {}", datasetId);
     return List.copyOf(results);
   }
 
@@ -248,10 +261,11 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
 
   }
 
-  private static void updateCaseNo4(ExecutionProgress executionProgress, EngineTaskProgress engineTaskProgress) {
+  private static ExecutionProgress updateCaseNo4(ExecutionProgress executionProgress, EngineTaskProgress engineTaskProgress, AbstractMetisPlugin<?> plugin) {
     // update if metis expected is lower or equal than ecloud expected and it is valid
     // and the rest are zeroes
-    if (isPositiveValue(executionProgress.getExpectedRecords()) && isPositiveValue(engineTaskProgress.getExpectedRecords())
+    if (isPositiveValue(executionProgress.getExpectedRecords())
+        && isPositiveValue(engineTaskProgress.getExpectedRecords())
         && executionProgress.getExpectedRecords() <= engineTaskProgress.getExpectedRecords()
         && executionProgress.getProcessedRecords() <= engineTaskProgress.getProcessedRecords()
         && isValidProcessedRecords(engineTaskProgress.getProcessedRecords(), engineTaskProgress.getSuccessRecords(),
@@ -264,11 +278,21 @@ public class MigrationService<S extends EngineTaskSettings, T extends EngineTask
         && engineTaskProgress.getFailDepublishRecords() == 0
         && engineTaskProgress.getProcessedDepublishRecords() == 0
     ) {
+      //log the case before to see only the case
+      logExecutionProgressWithHeader(executionProgress, plugin, "ß");
+      logEngineTaskProgress(engineTaskProgress, plugin, "ß");
+
       executionProgress.setExpectedRecords(engineTaskProgress.getExpectedRecords());
       executionProgress.setProcessedRecords(engineTaskProgress.getProcessedRecords());
       executionProgress.setSuccessRecords(engineTaskProgress.getSuccessRecords());
       executionProgress.setFailRecords(engineTaskProgress.getFailRecords());
+
+      // log after the fixed case here
+      logExecutionProgressWithHeader(executionProgress, plugin, "€");
+      logEngineTaskProgress(engineTaskProgress, plugin, "€");
+      return executionProgress;
     }
+    return null;
   }
 
   private static void updateCaseNo3(ExecutionProgress executionProgress, EngineTaskProgress engineTaskProgress) {
